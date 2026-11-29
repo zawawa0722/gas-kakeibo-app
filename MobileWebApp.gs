@@ -273,7 +273,7 @@ function registerMobileReceipt(jpeg, requestId) {
         console.warn("レシート登録の進捗を更新できませんでした。");
       }
     };
-    return importReceiptFile_(context, file, reportStage);
+    return importReceiptFile_(context, file, reportStage, jpeg);
   } finally {
     lock.releaseLock();
   }

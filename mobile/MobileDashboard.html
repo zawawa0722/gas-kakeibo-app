@@ -633,7 +633,7 @@
           .registerMobileReceipt(jpeg, progressId);
       });
       showStage(4);
-      receiptStatus.textContent = (result.alreadyRegistered ? '100% · 登録済みです。' : '100% · 登録しました。') +
+      receiptStatus.textContent = (result.alreadyRegistered ? '100% · このレシートはすでに登録されています。' : '100% · 登録しました。') +
         ' ' + result.store + ' ' + formatYen(result.total);
       receiptInput.value = '';
       clearReceiptPreview();

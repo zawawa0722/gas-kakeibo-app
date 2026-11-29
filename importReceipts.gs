@@ -31,7 +31,8 @@ function importReceiptsFromDrive() {
       if (cache.get(retryKey)) continue;
       attempted++;
       try {
-        importReceiptFile_(context, file);
+        const result = importReceiptFile_(context, file);
+        if (result.alreadyRegistered) console.log("このレシートはすでに登録されています。");
       } catch (error) {
         failed++;
         cache.put(retryKey, "1", 3600);
@@ -71,16 +72,33 @@ function requireReceiptSheet_(spreadsheet, name, headers) {
   return sheet;
 }
 
-function receiptRowsById_(sheet, id, width) {
+function findReceiptIdCells_(sheet, id) {
   const count = sheet.getLastRow() - 1;
   if (count < 1) return [];
   return sheet.getRange(2, 1, count, 1).createTextFinder(id)
-    .matchEntireCell(true).matchCase(true).findAll()
+    .matchEntireCell(true).matchCase(true).findAll();
+}
+
+function receiptRowsById_(sheet, id, width) {
+  return findReceiptIdCells_(sheet, id)
     .sort((a, b) => a.getRow() - b.getRow())
     .map(cell => sheet.getRange(cell.getRow(), 1, 1, width).getValues()[0]);
 }
 
-function importReceiptFile_(context, file, reportStage = () => {}) {
+function findDuplicateReceipt_(sheet, receipt, date) {
+  const count = sheet.getLastRow() - 1;
+  if (receipt.time === null || count < 1) return null;
+  const normalizeStore = store => String(store).normalize("NFKC").replace(/\s+/g, " ").trim();
+  const store = normalizeStore(receipt.store);
+  const rows = sheet.getRange(2, 2, count, 8).getValues();
+  const index = rows.findIndex(([savedDate, name, , , total, , , status], index) =>
+    status === "読取済み" && total === receipt.total && normalizeStore(name) === store &&
+    savedDate instanceof Date && savedDate.getTime() === date.getTime() &&
+    (receipt.time !== "00:00" || sheet.getRange(index + 2, 2).getNumberFormat() !== "yyyy/mm/dd"));
+  return index < 0 ? null : { store: rows[index][1], total: rows[index][4], alreadyRegistered: true };
+}
+
+function importReceiptFile_(context, file, reportStage = () => {}, jpeg) {
   const id = file.getId();
   const saved = receiptRowsById_(context.receipts, id, RECEIPT_HEADERS.length);
   const items = receiptRowsById_(context.items, id, RECEIPT_ITEM_HEADERS.length);
@@ -94,29 +112,43 @@ function importReceiptFile_(context, file, reportStage = () => {}) {
   }
 
   reportStage(2);
-  const receipt = readReceiptImage_(file, context.model);
-  const { header, details } = buildReceiptRows_(receipt, file, context.timezone);
+  const receipt = readReceiptImage_(file, context.model, jpeg);
+  const saveStarted = Date.now();
+  const date = parseReceiptPurchaseDate_(receipt, context.timezone);
   reportStage(3);
+  const duplicate = findDuplicateReceipt_(context.receipts, receipt, date);
+  if (duplicate) {
+    // 中断した同一ファイルの処理で残った未確定明細があれば取り除く。
+    if (items.length) {
+      findReceiptIdCells_(context.items, id).sort((a, b) => b.getRow() - a.getRow())
+        .forEach(cell => context.items.deleteRow(cell.getRow()));
+      SpreadsheetApp.flush();
+    }
+    if (jpeg) file.setTrashed(true);
+    else file.moveTo(context.done);
+    return duplicate;
+  }
+  const { header, details } = buildReceiptRows_(receipt, file, date);
   if (items.length) {
     if (JSON.stringify(items) !== JSON.stringify(details)) {
       throw new Error("前回の処理で保存した商品明細と今回の読取結果が異なります。");
     }
   } else {
-    appendReceiptRows_(context.items, details, 9, "0%");
+    const written = appendReceiptRows_(context.items, details, 9, "0%");
     SpreadsheetApp.flush();
-  }
-  if (JSON.stringify(receiptRowsById_(context.items, id, RECEIPT_ITEM_HEADERS.length)) !== JSON.stringify(details)) {
-    throw new Error("商品明細の保存を確認できません。");
+    if (JSON.stringify(written.getValues()) !== JSON.stringify(details)) {
+      throw new Error("商品明細の保存を確認できません。");
+    }
   }
   // ヘッダーの読取済み行は、すべての明細を保存・照合してから書く。
-  appendReceiptRows_(context.receipts, [header], 2,
+  const written = appendReceiptRows_(context.receipts, [header], 2,
     receipt.time === null ? "yyyy/mm/dd" : "yyyy/mm/dd hh:mm");
   SpreadsheetApp.flush();
-  const written = receiptRowsById_(context.receipts, id, RECEIPT_HEADERS.length);
-  if (JSON.stringify(written) !== JSON.stringify([header])) {
+  if (JSON.stringify(written.getValues()) !== JSON.stringify([header])) {
     throw new Error("レシートの保存を確認できません。");
   }
   file.moveTo(context.done);
+  console.log(JSON.stringify({ operation: "receipt_save", elapsedMs: Date.now() - saveStarted }));
   return { store: header[2], total: header[5], itemCount: details.length, alreadyRegistered: false };
 }
 
@@ -127,10 +159,30 @@ function appendReceiptRows_(sheet, rows, formatColumn, format) {
   sheet.getRange(start, formatColumn, rows.length, 1).setNumberFormat(format);
   const values = rows.map(row => row.map(value =>
     typeof value === "string" && /^[=']/.test(value) ? "'" + value : value));
-  sheet.getRange(start, 1, rows.length, rows[0].length).setValues(values);
+  const range = sheet.getRange(start, 1, rows.length, rows[0].length);
+  range.setValues(values);
+  return range;
 }
 
-function readReceiptImage_(file, model) {
+function readReceiptImage_(file, model, jpeg) {
+  const imageUrl = jpeg ? "data:image/jpeg;base64," + jpeg : getReceiptImageUrl_(file);
+  const started = Date.now();
+  const response = fetchReceiptOcr_(model, imageUrl);
+  const status = response.getResponseCode();
+  console.log(JSON.stringify({ operation: "receipt_ocr_request", status, elapsedMs: Date.now() - started }));
+  if (status < 200 || status >= 300) throw new Error("画像読取APIのHTTPステータス " + status);
+  const body = JSON.parse(response.getContentText());
+  if (body.usage) {
+    console.log(JSON.stringify({ operation: "receipt_ocr", model: body.model || model,
+      inputTokens: body.usage.input_tokens, outputTokens: body.usage.output_tokens }));
+  }
+  const output = (body.output || []).flatMap(item => item.content || [])
+    .find(item => item.type === "output_text");
+  if (body.status !== "completed" || !output) throw new Error("画像読取APIから完全な結果を取得できません。");
+  return JSON.parse(output.text);
+}
+
+function getReceiptImageUrl_(file) {
   const originalTypes = ["image/jpeg", "image/png", "image/webp"];
   const type = file.getMimeType();
   let image;
@@ -145,7 +197,11 @@ function readReceiptImage_(file, model) {
     throw new Error("読取可能な画像を取得できません。JPEG、PNG、WebPを使用してください。");
   }
 
-  const response = UrlFetchApp.fetch("https://api.openai.com/v1/responses", {
+  return "data:" + mime + ";base64," + Utilities.base64Encode(image.getBytes());
+}
+
+function fetchReceiptOcr_(model, imageUrl) {
+  return UrlFetchApp.fetch("https://api.openai.com/v1/responses", {
     method: "post",
     contentType: "application/json",
     headers: { Authorization: "Bearer " + API_OPENAI },
@@ -171,23 +227,11 @@ function readReceiptImage_(file, model) {
           "税込・税抜が実際に混在するときは、明細合計に別途加算される外税額だけを追加税額（additionalTax）に入れる。内税額は含めない。印字で確認できなければnull。税抜小計（subtotal）はレシート全体の税抜小計が印字されている場合だけ返す。",
           "合計や明細を推測で補完しない。明細の欠落、外貨、判読不能など検算に必要な事項を確認できない場合は readable=false。"
         ].join("\n") },
-        { type: "input_image", detail: "high",
-          image_url: "data:" + mime + ";base64," + Utilities.base64Encode(image.getBytes()) }
+        { type: "input_image", detail: "high", image_url: imageUrl }
       ] }],
       text: { format: { type: "json_schema", name: "receipt", strict: true, schema: receiptResponseSchema_() } }
     })
   });
-  const status = response.getResponseCode();
-  if (status < 200 || status >= 300) throw new Error("画像読取APIのHTTPステータス " + status);
-  const body = JSON.parse(response.getContentText());
-  if (body.usage) {
-    console.log(JSON.stringify({ operation: "receipt_ocr", model: body.model || model,
-      inputTokens: body.usage.input_tokens, outputTokens: body.usage.output_tokens }));
-  }
-  const output = (body.output || []).flatMap(item => item.content || [])
-    .find(item => item.type === "output_text");
-  if (body.status !== "completed" || !output) throw new Error("画像読取APIから完全な結果を取得できません。");
-  return JSON.parse(output.text);
 }
 
 function receiptResponseSchema_() {
@@ -207,11 +251,10 @@ function receiptResponseSchema_() {
   });
 }
 
-function buildReceiptRows_(receipt, file, timezone) {
-  if (!receipt.readable || !receipt.store || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.date) ||
-      !Number.isSafeInteger(receipt.total) || receipt.total < 0 ||
-      !receipt.items.length || !receipt.items.some(item => item.type === "商品")) {
-    throw new Error("店名、購入日、商品明細または支払合計を確定できません。");
+function parseReceiptPurchaseDate_(receipt, timezone) {
+  if (!receipt.store?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.date) ||
+      !Number.isSafeInteger(receipt.total) || receipt.total < 0) {
+    throw new Error("店名、購入日または支払合計を確定できません。");
   }
   if (receipt.time !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(receipt.time)) {
     throw new Error("購入時刻の形式が不正です。");
@@ -221,7 +264,13 @@ function buildReceiptRows_(receipt, file, timezone) {
   if (Utilities.formatDate(date, timezone, "yyyy-MM-dd HH:mm") !== dateText) {
     throw new Error("購入日時の形式が不正です。");
   }
+  return date;
+}
 
+function buildReceiptRows_(receipt, file, date) {
+  if (!receipt.readable || !receipt.items.some(item => item.type === "商品")) {
+    throw new Error("商品明細を確定できません。");
+  }
   const id = file.getId();
   let sum = 0;
   const knownBases = new Set();
