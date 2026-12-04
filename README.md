@@ -12,6 +12,7 @@
 - [月別データを月次入力・月次実績に転記する](#月別データを月次入力月次実績に転記する)
 - [通知とグラフ](#通知とグラフ)
 - [よくあるエラー](#よくあるエラー)
+- [関数一覧](#関数一覧)
 - [主なソース](#主なソース)
 
 ## データの流れ
@@ -19,9 +20,9 @@
 ```mermaid
 flowchart LR
     csv["ワンバンクCSV"] --> csvImport["対象月を抽出・集計"]
-    csvImport --> ledger["帳簿管理・支出管理・オンライン明細"]
-    ledger --> migration["対象年を選択・転記"]
-    income["収入管理"] --> migration
+    csvImport --> ledger["支出管理・オンライン明細"]
+    ledger --> migration["前月を転記"]
+    income["帳簿管理・収入管理"] --> migration
     migration --> monthly["月次入力・月次実績"]
 
     inbox["Drive 読取対象"] --> ocr["OpenAIで読取・金額を検算"]
@@ -100,16 +101,28 @@ clasp.cmd push
 
 1. Google Driveに `ワンバンク` フォルダを用意し、対象年のCSVを `ワンバンク支出_YYYY.csv` として置きます。例は `ワンバンク支出_2026.csv` です。
 2. 「設定」シートのA列をキー、B列を値として、`USER_A_NAME` と `USER_B_NAME` を設定します。D列は楽天市場扱いのショップ、E列はその他オンライン扱いのショップの設定です。
-3. 手動で対象月を指定する場合は、「帳簿管理」の `A16`（年）と `B16`（月）を指定し、確認ダイアログ付きの `onButtonClick` を割り当てたボタンを押します。時間主導型トリガーでは `importCsv` を指定します。トリガー実行は前月分を取り込む想定です。
+3. 手動で対象月を指定する場合は、「帳簿管理」の `A16`（年）と `B16`（月）を指定し、確認ダイアログ付きの `onButtonClick` を割り当てたボタンを押します。時間主導型トリガーでは `importCsv` を指定します。トリガー実行は前月分を取り込みます。
 
 CSVの対象年月に一致し、支出対象フラグが `1` の行を集計します。年月の列を特定して「支出管理」「オンライン明細」に集計値を書き込みます。書き込み先に数式があるセルはスキップし、取込結果や警告は「ログ」や実行履歴で確認できます。
 
 | 確認項目 | 内容 |
 |---|---|
 | 手動で取り込む月 | 「帳簿管理」の `A16`（年）と `B16`（月） |
-| トリガーで取り込む月 | 実行日の前月。現行の月計算で日付の繰り越しを避けるため、月の前半に実行する |
+| トリガーで取り込む月 | 実行日の前月。スプレッドシートのタイムゾーンを基準に判定 |
 | 取り込み条件 | CSVが8列で、日付欄が対象年月に該当し、7列目の支出対象フラグが `1` |
 | 取込後の確認 | 「ログ」の件数と警告、支出管理・オンライン明細の対象月列 |
+
+### 過去月を取り込む
+
+1. 対象年のCSVに各対象月の明細があることと、「支出管理」「オンライン明細」に対応する年月見出しがあることを確認します。
+2. 「帳簿管理」の年・月を1か月ずつ指定し、取込ボタンを押します。対象列の既存の手入力値は上書きされるため、再取込前に確認します。該当明細が0件の場合も集計値が書き込まれるため、CSVの対象月を先に確認します。
+3. 対象月の抽出件数と集計値を確認します。月次実績への保存が必要な場合は、収入・入金データと合計を確定してから月次転記を行います。
+
+CSVの取込先は月別のカテゴリ・店舗別集計です。モバイルの月別内訳も集計済みシートを参照します。CSVの元取引は1件ずつシートに追加されません。
+
+### 月次トリガーの順序
+
+CSVをDriveに置いた後、先に `importCsv` で前月の支出を集計し、その結果と入金・収入を確認してから `migrateMonthlyActuals` で前月のデータを保存します。両方を定期実行する場合は、CSVの用意と確認が済むように実行日を分けます。
 
 ## 分割払いを管理する
 
@@ -188,6 +201,65 @@ flowchart TD
 | CSV取込後に金額が変わらない | 対象年月の見出し、ログの抽出件数、該当セルに数式が入っているかを確認 |
 | 月次転記で内訳と合計が一致しない | エラーに出た年月の収入・支出の合計行と、オンライン明細の店舗別金額を照合 |
 
+## 関数一覧
+
+### 手動実行・トリガー・Webアプリの入口
+
+| 関数 | 実行方法 | 処理内容 |
+|---|---|---|
+| `importCsv` | 時間主導型（月次）またはApps Scriptエディタから実行 | 前月のワンバンクCSVを抽出・分類し、「支出管理」と「オンライン明細」の対象月列に集計値を書き込みます。結果メールとログを確認できます。 |
+| `onButtonClick` | 「帳簿管理」の取込ボタン | 確認ダイアログで「はい」を選ぶと、A16の年・B16の月を対象としてCSV取込を実行します。 |
+| `migrateMonthlyActuals` | 時間主導型（月次）またはApps Scriptエディタから実行 | 前月の入金・収支・オンライン内訳を「月次入力」「月次実績」に保存し、完了または失敗をメールで通知します。 |
+| `importReceiptsFromDrive` | 手動または時間主導型 | Driveの読取対象フォルダの画像を読み、会計と商品明細を検算・保存します。保存確認後に画像を読取完了へ移動します。 |
+| `sendEmailRequestCsvStorage` | 手動または時間主導型 | CSVのDrive配置を依頼するメールを `EMAIL_PRIMARY` に送ります。 |
+| `sendEmailRequestBuckup` | 手動または時間主導型 | 前年度実績のバックアップ依頼メールを送ります。トリガーに指定するときは表記どおりの関数名を使います。 |
+| `sendFamilyTransferRequest` | 手動または時間主導型 | 前月の収支・振込依頼・家計分析をまとめ、LINEで一斉配信します。 |
+| `onEdit` | シート編集時に自動実行 | 収入管理・支出管理・オンライン明細の月選択セルを編集したときに円グラフを更新します。 |
+| `doGet` | デプロイしたWebアプリのURLを開く | モバイルの家計簿画面を返します。 |
+
+### CSV取込・設定・共通処理
+
+| 関数 | 処理内容 |
+|---|---|
+| `getFileId` / `findOneBankCsv_` | 実行方法に応じて対象年を決め、Drive内で年別CSVを探してファイルIDを取得します。同名のCSVが複数あるとエラーになります。 |
+| `extractTargetLine` / `parseCSVLine` | CSVを1行ずつ分解し、対象年月・8列・支出対象フラグの条件を満たす明細を抽出します。引用符で囲まれた項目も解析します。 |
+| `onlineTransaction` / `expendTransaction` | オンライン取引の店舗分類と一般支出のカテゴリ分類を行い、金額を集計します。一般支出では該当する一時負担分も集計します。 |
+| `unmatchedTransaction` / `isCancel` | 未分類の一般支出を「その他」に加えます。取消区分の明細は金額を差し引きます。 |
+| `checkSheetsDate` / `applyBasisCells` | 対象月の列を探し、カテゴリ別集計値を書き込みます。数式入りセルはスキップします。 |
+| `checkImportValue` / `compNotify` | 前月の出力範囲に空欄が残っているかを確認し、自動実行時の結果メールに反映します。 |
+| `getSpreadsheet` / `loadSheetSetting` / `updateExpendCategoryNames` | 対象ブックを取得し、「設定」の利用者名と店舗リストを読み込み、支出カテゴリに利用者名を反映します。 |
+| `getPreviousMonth_` / `normalizeMonthKey_` / `findMonthIndex_` | タイムゾーンを基準に前月を求め、日付型や年月文字列を同じ年月キーにそろえて見出しを照合します。 |
+| `outputLog` | 処理状況をログに記録し、警告・エラーを結果通知用のフラグに反映します。 |
+
+### 月次転記・通知・グラフの内部処理
+
+| 関数 | 処理内容 |
+|---|---|
+| `transferMonthlyActuals_` | 指定月の転記をロックで直列化し、内訳と合計を照合した上で転記先2シートへ保存します。 |
+| `readMonthlyMigrationSources_` / `readMigrationSource_` | 転記元4シートの年月見出しと項目名を読み取り、項目と年月から金額を取得できる形にします。 |
+| `planMigrationAppend_` / `appendMigrationRows_` | 見出しと既存行を確認し、同一キー・同一金額を除外します。同一キーで金額が異なる場合は停止し、計画済みの新規行だけを追記します。 |
+| `sendMonthlyMigrationSuccess_` / `sendMonthlyMigrationFailure_` | 対象月と追記件数、または対象月とエラー理由をメールで通知します。 |
+| `getResaltBalance` / `getExpenses` / `createMessage` | 対象月の収支と支出を取得し、LINEに送る振込依頼の本文を組み立てます。 |
+| `analyzeHouseholdBudget` / `requestBudgetAnalysis_` | 収支と支出を基にOpenAI APIへ家計分析を依頼します。通常モデルのHTTP 404時は設定済みの予備モデルを試します。 |
+| `createDynamicPieChart` | 年月見出しに対応する列から正の金額を取り出し、選択月の内訳グラフを生成します。 |
+
+### モバイル画面・レシートの処理
+
+| 関数 | 処理内容 |
+|---|---|
+| `getMobileDashboardMonth` / `readMobileDashboardMonth_` | 指定月の収入・支出内訳を取得します。今年分は管理シート、過去年分は月次実績を参照します。 |
+| `getMobileDashboardTransactions` / `getMobileDashboardOverview` | 月別内訳とホーム画面用の集計情報を返します。 |
+| `isMobileFixedExpense_` / `shiftMobileMonth_` | 固定費カテゴリを判定し、年月キーを指定月数だけ移動します。 |
+| `readMobileBudget_` / `readMobileInstallments_` | 変動費予算・残額と、対象月の分割払い予定・未払額を取得します。 |
+| `requireMobileOwner_` / `validateMobileDashboardRequest_` | 利用者がデプロイした本人か確認し、ダッシュボード要求の年月形式を検証します。 |
+| `registerMobileReceipt` / `getMobileReceiptHistory` | スマホからの画像を受け付けてレシート取込を実行し、登録済み履歴を表示用に返します。 |
+| `getMobileReceiptProgress` / `mobileReceiptProgressKey_` | リクエストIDに対応する進行状況を取得し、モバイルの進捗表示に使います。 |
+| `getReceiptImportContext_` / `requireReceiptSheet_` | Driveフォルダ、レシート用シート、モデル設定を用意し、想定するシート見出しを確認します。 |
+| `findReceiptIdCells_` / `receiptRowsById_` / `findDuplicateReceipt_` | 保存済みのレシートIDを照合し、購入日時・店舗・合計金額でも重複を確認します。 |
+| `importReceiptFile_` / `appendReceiptRows_` | 画像単位で読取・検算・書き込みとDrive内の移動を行います。 |
+| `readReceiptImage_` / `getReceiptImageUrl_` / `fetchReceiptOcr_` / `receiptResponseSchema_` | 画像をAPIへ送る形式にし、指定の構造で購入情報と商品明細を読み取ります。 |
+| `parseReceiptPurchaseDate_` / `buildReceiptRows_` | 購入日時を解釈し、金額を検算して、会計と商品の書き込み行を作ります。 |
+
 ## 主なソース
 
 | ファイル | 役割 |
@@ -200,5 +272,6 @@ flowchart TD
 | [importCsv.gs](importCsv.gs) | ワンバンク明細の分類と月別集計 |
 | [importReceipts.gs](importReceipts.gs) | レシートの読取、検算、保存、画像移動 |
 | [migrateMonthlyActuals.gs](migrateMonthlyActuals.gs) | 前月分の月次入力・月次実績への転記 |
+| [MobileWebApp.gs](MobileWebApp.gs)・[mobile/](mobile/) | モバイルWebアプリの画面、月別参照、レシート登録 |
 | [monthlyBreakdownChart.gs](monthlyBreakdownChart.gs) | グラフ更新 |
 | [notification.gs](notification.gs)・[analyzeAi.gs](analyzeAi.gs)・[logging.gs](logging.gs) | メール・LINE通知、AIコメント、ログ |
