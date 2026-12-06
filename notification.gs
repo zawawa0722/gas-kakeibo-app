@@ -6,22 +6,6 @@ function sendEmailRequestCsvStorage() {
   GmailApp.sendEmail(EMAIL_PRIMARY, SUBJECT_REQUEST_CSV_STORAGE, BODY_REQUEST_CSV_STORAGE);
 }
 
-// インポート結果通知
-function compNotify(buttonFlug, emptyCheckFlug, hasWarnOrError) {
-  // ボタンフラグと支出シートの空チェックフラグでインポート成否を判定
-  if (buttonFlug == false){
-    if (emptyCheckFlug == false){
-        if (hasWarnOrError) {
-          GmailApp.sendEmail(EMAIL_PRIMARY, SUBJECT_SCCEED_IMPORT, BODY_SCCEED_IMPORT_INCLUDE_ERROR);
-        }else{
-          GmailApp.sendEmail(EMAIL_PRIMARY, SUBJECT_SCCEED_IMPORT, BODY_SCCEED_IMPORT);
-        }
-    }else{
-      GmailApp.sendEmail(EMAIL_PRIMARY, SUBJECT_FAILED_IMPORT, BODY_FAILED_IMPORT);
-    }
-  }
-}
-
 // バックアップリクエスト
 function sendEmailRequestBuckup() {
   // メールを送信
