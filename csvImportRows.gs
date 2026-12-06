@@ -38,3 +38,28 @@ function detailTimestamp_(value, timezone) {
   const pad = n => n.padStart(2, "0");
   return year + "-" + pad(month) + "-" + pad(day) + " " + pad(hour) + ":" + minute + ":" + second;
 }
+
+function csvImportCompletionKey_(spreadsheet, monthKey) {
+  return "CSV_IMPORT_COMPLETE:" + spreadsheet.getId() + ":" + monthKey;
+}
+
+// 月次転記と同じロック内で、取り込み完了時の件数と現在の明細を照合する。
+function assertCsvImportComplete_(spreadsheet, timezone, monthKey) {
+  const properties = PropertiesService.getScriptProperties();
+  const stored = properties.getProperty(csvImportCompletionKey_(spreadsheet, monthKey));
+  const retry = monthKey + " のCSVを帳簿管理の取込ボタンから取り込んでください。";
+  if (!stored) throw new Error(monthKey + " のCSV取り込み完了記録がありません。" + retry);
+  const { includeFlag, rowCount } = JSON.parse(stored) || {};
+  if (includeFlag !== getExpenseIncludeFlag_(spreadsheet)) {
+    throw new Error("CSV取り込み時と現在の支出対象フラグが一致しません。" + retry);
+  }
+  const sheet = spreadsheet.getSheetByName("明細一覧");
+  if (!sheet) throw new Error("「明細一覧」シートが見つかりません。");
+  const lastRow = sheet.getLastRow();
+  const dates = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).getValues() : [];
+  const actualCount = dates.filter(([date]) =>
+    detailTimestamp_(date, timezone).slice(0, 7) === monthKey).length;
+  if (rowCount !== actualCount) {
+    throw new Error(monthKey + " の明細件数がCSV取り込み完了時と一致しません。" + retry);
+  }
+}

@@ -12,7 +12,8 @@ function outputCsv(imButtonPressed, replaceExisting) {
       : normalizeMonthKey_(prior.year + "-" + prior.month, timezone);
     const file = findOneBankCsv_(Number(monthKey.slice(0, 4)));
     if (!file) throw new Error("指定されたCSVファイルが見つかりません。");
-    const { hasMonth, rows } = readOneBankMonth_(file, monthKey, getExpenseIncludeFlag_(spreadsheet));
+    const includeFlag = getExpenseIncludeFlag_(spreadsheet);
+    const { hasMonth, rows } = readOneBankMonth_(file, monthKey, includeFlag);
     const sheet = spreadsheet.getSheetByName("明細一覧");
     if (!sheet) throw new Error("「明細一覧」シートが見つかりません。");
 
@@ -32,7 +33,11 @@ function outputCsv(imButtonPressed, replaceExisting) {
         const updated = replace ? preserveDetailMemos_(target.map(entry => entry.row), rows, timezone) : rows;
         const safe = updated.map(row => row.map(value =>
           typeof value === "string" && value.startsWith("=") ? "'" + value : value));
+        const properties = PropertiesService.getScriptProperties();
+        const completionKey = csvImportCompletionKey_(spreadsheet, monthKey);
+        properties.deleteProperty(completionKey);
         replaceMonthRows_(sheet, target, safe, width, lastRow);
+        properties.setProperty(completionKey, JSON.stringify({ includeFlag, rowCount: safe.length }));
         message = monthKey + " の明細一覧を反映しました（" + safe.length + "件）。";
       }
     } finally {
