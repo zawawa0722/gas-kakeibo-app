@@ -1,7 +1,7 @@
 // 月選択をトリガーにグラフ出力関数を呼び出す
 function onEdit(e) {
-  let sheet = e.source.getActiveSheet();
-  let range = e.range;
+  const range = e.range;
+  const sheet = range.getSheet();
   let sheetName = sheet.getName();
 
   // 対象シートでなければ処理を中断
@@ -38,24 +38,41 @@ function createDynamicPieChart(sheet, yearCell, monthCell, labelRange, dateRange
   }
 
   let labelsRange = sheet.getRange(labelRange); // ラベルの範囲 (A4:A23など)
-  let valuesRange = sheet.getRange(4, columnIndex, labelsRange.getNumRows(), 1); // 対象年月の列データ
+  let valuesRange = sheet.getRange(labelsRange.getRow(), columnIndex, labelsRange.getNumRows(), 1); // 対象年月の列データ
 
   let labels = labelsRange.getValues().flat();
   let values = valuesRange.getValues().flat();
 
-  let chartData = labels.map((label, i) => [label, values[i]])
-                          .filter(row => row[1] && row[1] > 0);
+  const isExpense = sheet.getName() === SHEET_SISYUTUKANRI;
+  const spreadsheet = sheet.getParent();
+  const settings = isExpense ? loadSheetSetting(spreadsheet).settingContents : null;
+  const chartData = labels.map((label, i) => [label, values[i]])
+    .filter(([label, amount]) => label && Number.isFinite(amount) && amount > 0 &&
+      (!isExpense || !isTemporaryExpense_(label, settings)));
 
   if (chartData.length === 0) {
     SpreadsheetApp.getUi().alert("有効なデータがありません。");
     return;
   }
 
-  // グラフを作成・表示
-  let chart = sheet.newChart()
-    .setChartType(Charts.ChartType.PIE) // 円グラフを指定
-    .addRange(labelsRange)
-    .addRange(valuesRange)
+  const builder = sheet.newChart().setChartType(Charts.ChartType.PIE);
+  if (isExpense) {
+    // グラフには、絞り込んだ費目と金額だけを補助シートから渡す。
+    const sourceName = "支出グラフ用データ";
+    let source = spreadsheet.getSheetByName(sourceName);
+    if (!source) {
+      source = spreadsheet.insertSheet(sourceName);
+      spreadsheet.setActiveSheet(sheet);
+      source.hideSheet();
+    }
+    const data = source.getRange(1, 1, chartData.length, 2);
+    data.setValues(chartData);
+    builder.addRange(data).setNumHeaders(0);
+  } else {
+    builder.addRange(labelsRange).addRange(valuesRange);
+  }
+
+  const chart = builder
     .setPosition(sheet.getRange(chartPosition).getRow(), sheet.getRange(chartPosition).getColumn(), 0, 0) // グラフ表示先を設定
     .setOption("title", `内訳 (${targetDate})`)
     .setOption("pieHole", 0.4) // ドーナツ型にするためのオプション

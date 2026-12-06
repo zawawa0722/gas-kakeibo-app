@@ -42,8 +42,7 @@ const CELL_POSITIONS = {
   [SHEET_SISYUTUKANRI]: {
     yearCell: "A32",
     monthCell: "B32",
-    labelRange: "A4:A26",
-    labelRangeCustom: "A4:A25",
+    labelRange: "A4:A27",
     dateRange: "B3:M3",
     chartPosition: "A34"
   },

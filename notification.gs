@@ -67,30 +67,29 @@ function getResaltBalance(sheet, dateRange, lastMonthText) {
   }).join("\n");
 }
 
-// 支出結果を取得
-function getExpenses(sheet, dateRange, lastMonthText) {
-  // dateRange から先月の列を特定
-  let dateValues = sheet.getRange(dateRange).getValues()[0];
-  let lastMonthIndex = findMonthIndex_(dateValues, lastMonthText, sheet.getParent().getSpreadsheetTimeZone());
-  let resultTable = ""
+// 支出総額の対象費目と、一時負担の参考内訳を分ける。
+function getExpenses(sheet, dateRange, lastMonthText, settings) {
+  const headers = sheet.getRange(dateRange).getValues()[0];
+  const index = findMonthIndex_(headers, lastMonthText, sheet.getParent().getSpreadsheetTimeZone());
+  const spending = [];
+  const temporary = [];
+  if (index === -1) return { spending: "", temporary: "" };
 
-  if (lastMonthIndex === -1) {
-    Logger.log("先月のyyyy/MM表記が見つかりません。");
-    return;
-  }
-  
-  const labelRange = sheet.getRange(CELL_POSITIONS[SHEET_SISYUTUKANRI].labelRangeCustom);
-  const labels = labelRange.getValues();
-  const values = sheet.getRange(labelRange.getRow(), lastMonthIndex + 2, labels.length, 1).getValues();
-  for (const [value] of values) {
-    if (value !== "" && !Number.isFinite(value)) {
+  const range = sheet.getRange(CELL_POSITIONS[SHEET_SISYUTUKANRI].labelRange);
+  const labels = range.getValues().flat();
+  const values = sheet.getRange(range.getRow(), index + 2, labels.length, 1).getValues().flat();
+  labels.forEach((label, row) => {
+    const value = values[row];
+    if (value === "") return;
+    if (!Number.isFinite(value)) {
       throw new Error(lastMonthText + " の支出内訳に数値以外の金額があります。");
     }
-  }
-  return labels.flatMap(([label], index) => {
-    const value = values[index][0];
-    return label && Number.isFinite(value) ? [`${label}: ${Math.trunc(value).toLocaleString()}円`] : [];
-  }).join("\n");
+    if (!label) return;
+    const isTemporary = isTemporaryExpense_(label, settings);
+    if (isTemporary && value === 0) return;
+    (isTemporary ? temporary : spending).push(label + "：" + Math.trunc(value).toLocaleString() + "円");
+  });
+  return { spending: spending.join("\n"), temporary: temporary.join("\n") };
 }
 
 // LINE通知用メッセージ作成
@@ -113,17 +112,19 @@ function createMessage(spreadsheet = getSpreadsheet(), flagObj = { hasWarnOrErro
     throw new Error(targetMonth + " の振込金額を確認してください。");
   }
 
-  const { USER_A_NAME, USER_B_NAME } = loadSheetSetting(spreadsheet).settingContents;
+  const settings = loadSheetSetting(spreadsheet).settingContents;
+  const { USER_A_NAME, USER_B_NAME } = settings;
   if (![USER_A_NAME, USER_B_NAME].every(name => typeof name === "string" && name.trim())) {
     throw new Error("設定シートの振込先の表示名を確認してください。");
   }
 
   let spending = "";
+  let temporary = "";
   let missingReason = "支出内訳が空欄か、対象月がありません。";
   try {
     const expenseSheet = spreadsheet.getSheetByName(SHEET_SISYUTUKANRI);
     if (!expenseSheet) throw new Error("支出管理シートが見つかりません。");
-    spending = getExpenses(expenseSheet, CELL_POSITIONS[SHEET_SISYUTUKANRI].dateRange, targetMonth);
+    ({ spending, temporary } = getExpenses(expenseSheet, CELL_POSITIONS[SHEET_SISYUTUKANRI].dateRange, targetMonth, settings));
   } catch (error) {
     missingReason = error.message;
   }
@@ -143,9 +144,11 @@ function createMessage(spreadsheet = getSpreadsheet(), flagObj = { hasWarnOrErro
   return [
     `以下が${month}月の結果です。\nお疲れ様でした!`,
     balance,
+    spending && ("【支出内訳】\n" + spending),
+    temporary && ("【うち一時負担】\n" + temporary),
     feedback,
     `★今月の振込金額\n${USER_A_NAME}：${amountA.toLocaleString()}円\n${USER_B_NAME}：${amountB.toLocaleString()}円`
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
 }
 
 function sendMonthlyMigrationFailure_(monthKey, error) {
