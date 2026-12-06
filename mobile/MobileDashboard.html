@@ -278,7 +278,7 @@
     }
   }
 
-  function showTransactions(rows, month, title) {
+  function showTransactions(rows, month, title, temporaryExpenses = []) {
     const content = document.createElement('div');
     content.append(element('p', 'empty', rows.length
       ? rows.length + '件　合計 ' + formatYen(rows.length && rows.every(row => row.kind === '支出') ? -sum(rows) : sum(rows))
@@ -286,6 +286,16 @@
     const list = element('ul', 'list', '');
     transactionList(list, rows, month);
     content.append(list);
+    if (temporaryExpenses.length) {
+      content.append(element('p', 'empty', 'うち一時負担'));
+      const breakdown = element('ul', 'figures', '');
+      for (const { category, amount } of temporaryExpenses) {
+        const item = element('li', '', '');
+        item.append(element('span', '', category), element('strong', '', formatYen(amount)));
+        breakdown.append(item);
+      }
+      content.append(breakdown);
+    }
     openDialog(title, content);
   }
 
@@ -469,7 +479,7 @@
     byId('income-total').textContent = formatYen(sum(income));
     byId('expense-total').textContent = formatYen(-sum(expense));
     byId('income').onclick = () => showTransactions(income, month, monthName(month) + 'の収入');
-    byId('expense').onclick = () => showTransactions(expense, month, monthName(month) + 'の支出');
+    byId('expense').onclick = () => showTransactions(expense, month, monthName(month) + 'の支出', data.temporaryExpenses);
     renderBudget(data);
     renderCategories(data, month);
     renderInstallments(data);

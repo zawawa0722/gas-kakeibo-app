@@ -23,8 +23,16 @@ function readMobileDashboardMonth_(spreadsheet, month, sources = new Map()) {
   const timezone = spreadsheet.getSpreadsheetTimeZone();
   const currentYear = Utilities.formatDate(new Date(), timezone, "yyyy");
   const rows = [];
+  const temporaryExpenses = [];
+  if (!sources.has("設定")) sources.set("設定", loadSheetSetting(spreadsheet).settingContents);
+  const settings = sources.get("設定");
   const addRow = (kind, category, detail, amount) => {
     if (amount === "" || amount === 0) return;
+    if (Number.isFinite(amount) && (kind === "内訳" ||
+        (kind === "支出" && isTemporaryExpense_(category, settings)))) {
+      temporaryExpenses.push({ category, amount });
+      return;
+    }
     if (!Number.isFinite(amount) || !["収入", "支出"].includes(kind)) {
       throw new Error("月別内訳の区分または金額を確認してください。");
     }
@@ -35,7 +43,7 @@ function readMobileDashboardMonth_(spreadsheet, month, sources = new Map()) {
   if (month.startsWith(currentYear + "-")) {
     // 帳簿管理の収入総額・支出総額は8〜9行目にある。
     const ledger = source(SHEET_THOUBOKANRI, 9);
-    if (!ledger.months.has(month)) return { rows, available: false };
+    if (!ledger.months.has(month)) return { rows, temporaryExpenses, available: false };
     const income = source(SHEET_SYUNYUKANRI, 10);
     const expense = source(SHEET_SISYUTUKANRI, 28);
     const online = source(SHEET_ONLINE, 9);
@@ -54,11 +62,11 @@ function readMobileDashboardMonth_(spreadsheet, month, sources = new Map()) {
         -total("支出") !== (ledger.amount("支出総額", month) || 0)) {
       throw new Error("帳簿管理の合計と月別内訳が一致しません。");
     }
-    return { rows, available: true };
+    return { rows, temporaryExpenses, available: true };
   }
 
   const archive = spreadsheet.getSheetByName("月次実績");
-  if (!archive || archive.getLastRow() === 0) return { rows, available: false };
+  if (!archive || archive.getLastRow() === 0) return { rows, temporaryExpenses, available: false };
   if (!sources.has("月次実績")) sources.set("月次実績", archive.getDataRange().getValues());
   const [headers, ...actuals] = sources.get("月次実績");
   if (!["対象月", "区分", "カテゴリ", "内訳", "金額"].every((label, index) => headers[index] === label)) {
@@ -70,7 +78,7 @@ function readMobileDashboardMonth_(spreadsheet, month, sources = new Map()) {
     available = true;
     addRow(kind, String(category), String(detail || ""), amount);
   }
-  return { rows, available };
+  return { rows, temporaryExpenses, available };
 }
 
 function requireMobileOwner_() {
@@ -90,10 +98,11 @@ function getMobileDashboardTransactions(month) {
   const file = findOneBankCsv_(month.slice(0, 4));
   if (!file) return [];
 
+  const includeFlag = getExpenseIncludeFlag_(getSpreadsheet());
   const rows = Utilities.parseCsv(file.getBlob().getDataAsString().replace(/^\uFEFF/, ""));
   const transactions = [];
   for (const row of rows) {
-    if (row.length !== 8 || row[COL_VALID].trim() !== "1") continue;
+    if (row.length !== 8 || row[COL_VALID].trim() !== includeFlag) continue;
     const date = row[0].trim().match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\s|$)/);
     if (!date || date[1] + "-" + date[2].padStart(2, "0") !== month) continue;
     const day = Number(date[3]);
