@@ -24,7 +24,23 @@ function migrateMonthlyActuals() {
   return result;
 }
 
-function transferMonthlyActuals_(spreadsheet, timezone, monthKey) {
+// 帳簿管理のA16・B16で指定した月の月次実績を作り直す。
+function rebuildMonthlyActuals() {
+  const spreadsheet = getSpreadsheet();
+  const monthKey = getSelectedMonth_(spreadsheet);
+  const result = transferMonthlyActuals_(spreadsheet, spreadsheet.getSpreadsheetTimeZone(), monthKey, true);
+  console.log(monthKey + " の月次実績を更新しました（" + result.monthlyActualRows + "行）。");
+  return result;
+}
+
+function isTemporaryExpense_(category, settings) {
+  const label = String(category).trim();
+  const suffix = String(settings.TEMPORARY_EXPENSE_MEMO || "一時負担");
+  return label.endsWith("一時負担") ||
+    [settings.USER_A_NAME, settings.USER_B_NAME].some(name => name && label === name + suffix);
+}
+
+function transferMonthlyActuals_(spreadsheet, timezone, monthKey, rebuildActuals = false) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -46,7 +62,7 @@ function transferMonthlyActuals_(spreadsheet, timezone, monthKey) {
     const inputRows = [];
     const actualRows = [];
     const date = Utilities.parseDate(monthKey + "-01", timezone, "yyyy-MM-dd");
-    for (const [userId, name] of users) {
+    for (const [userId, name] of rebuildActuals ? [] : users) {
       const provisional = ledger.amount(name + "仮入金額", monthKey);
       const actual = ledger.amount(name + "実入金額", monthKey);
       if (provisional !== "" || actual !== "") {
@@ -66,8 +82,9 @@ function transferMonthlyActuals_(spreadsheet, timezone, monthKey) {
     for (const category of expenses.labels.filter(label => !["オンライン", "支出総額"].includes(label))) {
       const amount = expenses.amount(category, monthKey);
       if (amount === "") continue;
-      actualRows.push([date, "支出", category, "", amount]);
-      expenseSum += amount;
+      const temporary = isTemporaryExpense_(category, settings);
+      actualRows.push([date, temporary ? "内訳" : "支出", category, "", amount]);
+      if (!temporary) expenseSum += amount;
     }
     for (const store of online.labels) {
       const amount = online.amount(store, monthKey);
@@ -81,10 +98,19 @@ function transferMonthlyActuals_(spreadsheet, timezone, monthKey) {
       throw new Error(monthKey + " の内訳と合計が一致しません。");
     }
 
+    const actualHeaders = ["対象月", "区分", "カテゴリ", "内訳", "金額"];
+    if (rebuildActuals) {
+      const archive = readMigrationDestination_(spreadsheet, "月次実績", actualHeaders);
+      const existing = archive.values.slice(1).flatMap((row, index) =>
+        normalizeMonthKey_(row[0], timezone, true) === monthKey ? [{ index: index + 2, row }] : []);
+      replaceMonthRows_(archive.sheet, existing, actualRows, actualHeaders.length, archive.lastRow, "yyyy/mm");
+      return { targetMonth: monthKey, monthlyInputRows: 0, monthlyActualRows: actualRows.length };
+    }
+
     const input = planMigrationAppend_(spreadsheet, "月次入力",
       ["対象月", "ユーザーID", "仮入金額", "実入金額"], 2, inputRows, timezone, monthKey);
     const actuals = planMigrationAppend_(spreadsheet, "月次実績",
-      ["対象月", "区分", "カテゴリ", "内訳", "金額"], 4, actualRows, timezone, monthKey);
+      actualHeaders, 4, actualRows, timezone, monthKey);
     appendMigrationRows_(input);
     appendMigrationRows_(actuals);
     SpreadsheetApp.flush();
@@ -144,7 +170,7 @@ function readMigrationSource_(spreadsheet, name, lastRow, timezone) {
   };
 }
 
-function planMigrationAppend_(spreadsheet, name, headers, keyColumns, candidates, timezone, targetMonth) {
+function readMigrationDestination_(spreadsheet, name, headers) {
   const sheet = spreadsheet.getSheetByName(name);
   if (!sheet) throw new Error(name + "シートが見つかりません。");
   const lastRow = sheet.getLastRow();
@@ -152,6 +178,11 @@ function planMigrationAppend_(spreadsheet, name, headers, keyColumns, candidates
   if (headers.some((header, index) => values[0][index] !== header)) {
     throw new Error(name + "の見出しを確認してください。");
   }
+  return { sheet, lastRow, values };
+}
+
+function planMigrationAppend_(spreadsheet, name, headers, keyColumns, candidates, timezone, targetMonth) {
+  const { sheet, lastRow, values } = readMigrationDestination_(spreadsheet, name, headers);
   const keyFor = row => JSON.stringify([
     normalizeMonthKey_(row[0], timezone), ...row.slice(1, keyColumns)
   ]);

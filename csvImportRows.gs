@@ -1,57 +1,40 @@
-function extractTargetLine(fileId, imButtonPressed) {
-
-  // 日付文字列の作成
-  let targetDate;
-  let SPREADSHEET = getSpreadsheet();
-  if (imButtonPressed) {
-    // yearCell と monthCell の値を取得
-    let tyoubosheet = SPREADSHEET.getSheetByName(SHEET_THOUBOKANRI);
-    let year = tyoubosheet.getRange(CELL_POSITIONS[SHEET_THOUBOKANRI].yearCell).getValue();
-    let month = tyoubosheet.getRange(CELL_POSITIONS[SHEET_THOUBOKANRI].monthCell).getValue();
-    targetDate = `${year}/${String(month).padStart(2, '0')}`;
-  } else {
-    // imButtonPressed が FALSE の場合、先月の日付文字列を作成
-    const { year, month } = getPreviousMonth_(SPREADSHEET.getSpreadsheetTimeZone());
-    targetDate = `${year}/${String(month).padStart(2, '0')}`;
+function getExpenseIncludeFlag_(spreadsheet) {
+  const flag = String(loadSheetSetting(spreadsheet).settingContents.EXPENSE_INCLUDE_FLAG ?? "").trim();
+  if (flag !== "0" && flag !== "1") {
+    throw new Error("設定シートの EXPENSE_INCLUDE_FLAG に 0 または 1 を指定してください。");
   }
-
-  // ファイルを取得し内容を読み取る
-  let file = DriveApp.getFileById(fileId);
-  if (!file) {
-    throw new Error("指定されたファイルが見つかりません。");
-  }
-
-  let content = file.getBlob().getDataAsString(); // CSVファイルの内容を文字列として取得
-  let lines = content.split("\n"); // 各行を分割
-
-  let filteredArray = []; // 条件を満たす行を格納する配列
-
-  // 1行ずつ処理
-  for (let i = 0; i < lines.length; i++) {
-    let line = parseCSVLine(lines[i]); // カスタムパーサーで解析
-
-    // 必要条件を満たす行を格納
-    if (
-      line.length === 8 && // 要素数が8であることを確認
-      line[0] && line[0].includes(targetDate) && // 日付文字列が含まれる
-      line[6] === "1" // インデックス6が "1" であること
-    ) {
-      filteredArray.push(line);
-    }
-  }
-
-  return filteredArray; // フィルタリングされた配列を返す
+  return flag;
 }
 
-// CSVの1行を正確に解析する関数
-function parseCSVLine(line) {
-  let regex = /("([^"]|(""))*"|[^,]+|(?<=,)(?=,))/g; // CSVのルールに従って分割
-  let matches = [...line.matchAll(regex)]; // 正規表現で全てのマッチを取得
-  return matches.map(match => {
-    let value = match[0];
-    if (value.startsWith('"') && value.endsWith('"')) {
-      value = value.slice(1, -1).replace(/""/g, '"'); // ダブルクオートを解除
+function getSelectedMonth_(spreadsheet) {
+  const ledger = spreadsheet.getSheetByName(SHEET_THOUBOKANRI);
+  const { yearCell, monthCell } = CELL_POSITIONS[SHEET_THOUBOKANRI];
+  const year = ledger.getRange(yearCell).getValue();
+  const month = ledger.getRange(monthCell).getValue();
+  return normalizeMonthKey_(year + "-" + month, spreadsheet.getSpreadsheetTimeZone());
+}
+
+function readOneBankMonth_(file, monthKey, includeFlag) {
+  const csv = file.getBlob().getDataAsString().replace(/^\uFEFF/, "");
+  const rows = [];
+  let hasMonth = false;
+  for (const values of Utilities.parseCsv(csv)) {
+    const row = values.map(value => value.trim());
+    if (detailTimestamp_(row[0], "").slice(0, 7) !== monthKey) continue;
+    if (row.length !== 8 || !["0", "1"].includes(row[COL_VALID])) {
+      throw new Error(monthKey + " のCSVに列数または支出対象フラグが不正な行があります。");
     }
-    return value.trim(); // 前後の空白を削除
-  });
+    hasMonth = true;
+    if (row[COL_VALID] === includeFlag) rows.push(row);
+  }
+  return { hasMonth, rows };
+}
+
+function detailTimestamp_(value, timezone) {
+  if (value instanceof Date) return Utilities.formatDate(value, timezone, "yyyy-MM-dd HH:mm:ss");
+  const match = String(value ?? "").trim().match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (!match) return "";
+  const [, year, month, day, hour = "0", minute = "00", second = "00"] = match;
+  const pad = n => n.padStart(2, "0");
+  return year + "-" + pad(month) + "-" + pad(day) + " " + pad(hour) + ":" + minute + ":" + second;
 }
