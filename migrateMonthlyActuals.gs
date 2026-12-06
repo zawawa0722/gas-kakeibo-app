@@ -44,6 +44,7 @@ function transferMonthlyActuals_(spreadsheet, timezone, monthKey, rebuildActuals
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
+    assertCsvImportComplete_(spreadsheet, timezone, monthKey);
     const sources = readMonthlyMigrationSources_(spreadsheet, timezone);
     if (!sources.every(source => source.months.has(monthKey))) {
       throw new Error(monthKey + " の年月見出しが転記元の4シートに揃っていません。");
