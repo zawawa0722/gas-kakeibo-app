@@ -14,9 +14,3 @@ function normalizeMonthKey_(value, timezone, optional = false) {
   if (!match) throw new Error("対象月の形式を確認してください。");
   return match[1] + "-" + match[2].padStart(2, "0");
 }
-
-function findMonthIndex_(headers, target, timezone) {
-  const key = normalizeMonthKey_(target, timezone, true);
-  if (!key) return -1;
-  return headers.findIndex(value => normalizeMonthKey_(value, timezone, true) === key);
-}

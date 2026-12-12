@@ -1,8 +1,7 @@
 // トリガーは前月を追記し、ボタンは確認後に選択月を更新する。
-function outputCsv(imButtonPressed, replaceExisting) {
+function outputCsv(imButtonPressed, replaceExisting, confirmedMonth) {
   const manual = imButtonPressed === true;
   const replace = manual && replaceExisting === true;
-  const flag = { hasWarnOrError: false };
   const lock = LockService.getScriptLock();
   try {
     const spreadsheet = getSpreadsheet();
@@ -10,6 +9,9 @@ function outputCsv(imButtonPressed, replaceExisting) {
     const prior = getPreviousMonth_(timezone);
     const monthKey = manual ? getSelectedMonth_(spreadsheet)
       : normalizeMonthKey_(prior.year + "-" + prior.month, timezone);
+    if (manual && confirmedMonth && confirmedMonth !== monthKey) {
+      throw new Error("確認中に対象年月が変更されました。再度選択してください。");
+    }
     const file = findOneBankCsv_(Number(monthKey.slice(0, 4)));
     if (!file) throw new Error("指定されたCSVファイルが見つかりません。");
     const includeFlag = getExpenseIncludeFlag_(spreadsheet);
@@ -43,10 +45,10 @@ function outputCsv(imButtonPressed, replaceExisting) {
     } finally {
       lock.releaseLock();
     }
-    outputLog("INFO", message, manual, flag);
+    outputLog("INFO", message, manual);
     if (manual) SpreadsheetApp.getUi().alert(message);
   } catch (error) {
-    outputLog("ERROR", "明細一覧への出力処理でエラーが発生しました: " + error.stack, manual, flag);
+    outputLog("ERROR", "明細一覧への出力処理でエラーが発生しました: " + error.stack, manual);
     throw error;
   }
 }

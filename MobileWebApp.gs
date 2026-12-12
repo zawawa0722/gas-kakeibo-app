@@ -16,12 +16,8 @@ function getMobileDashboardMonth(month) {
 }
 
 function readMobileDashboardMonth_(spreadsheet, month, sources = new Map()) {
-  const source = (name, lastRow) => {
-    if (!sources.has(name)) sources.set(name, readMigrationSource_(spreadsheet, name, lastRow, timezone));
-    return sources.get(name);
-  };
   const timezone = spreadsheet.getSpreadsheetTimeZone();
-  const currentYear = Utilities.formatDate(new Date(), timezone, "yyyy");
+  const currentYear = dashboardYear_(spreadsheet, sources);
   const rows = [];
   const temporaryExpenses = [];
   if (!sources.has("設定")) sources.set("設定", loadSheetSetting(spreadsheet).settingContents);
@@ -41,27 +37,9 @@ function readMobileDashboardMonth_(spreadsheet, month, sources = new Map()) {
   };
 
   if (month.startsWith(currentYear + "-")) {
-    // 帳簿管理の収入総額・支出総額は8〜9行目にある。
-    const ledger = source(SHEET_THOUBOKANRI, 9);
-    if (!ledger.months.has(month)) return { rows, temporaryExpenses, available: false };
-    const income = source(SHEET_SYUNYUKANRI, 10);
-    const expense = source(SHEET_SISYUTUKANRI, 28);
-    const online = source(SHEET_ONLINE, 9);
-    for (const label of income.labels.filter(label => label !== "収入総額")) {
-      addRow("収入", label, "", income.amount(label, month));
-    }
-    for (const label of expense.labels.filter(label => !["支出総額", "オンライン"].includes(label))) {
-      addRow("支出", label, "", expense.amount(label, month));
-    }
-    for (const label of online.labels) {
-      addRow("支出", "オンライン", label, online.amount(label, month));
-    }
-    const total = kind => rows.filter(row => row.kind === kind)
-      .reduce((sum, row) => sum + row.amount, 0);
-    if (total("収入") !== (ledger.amount("収入総額", month) || 0) ||
-        -total("支出") !== (ledger.amount("支出総額", month) || 0)) {
-      throw new Error("帳簿管理の合計と月別内訳が一致しません。");
-    }
+    const data = readDashboardMonth_(spreadsheet, month, timezone, sources);
+    if (!data) return { rows, temporaryExpenses, available: false };
+    for (const entry of data.rows) addRow(...entry);
     return { rows, temporaryExpenses, available: true };
   }
 
@@ -209,9 +187,11 @@ function readMobileBudget_(spreadsheet, month, rows, timezone) {
 }
 
 function readMobileInstallments_(spreadsheet, month, timezone) {
-  const sheet = spreadsheet.getSheetByName("分割払い管理");
+  const layout = DASHBOARD.installments;
+  const sheet = spreadsheet.getSheetByName(layout.sheet);
   if (!sheet) return null;
-  const [headers, ...entries] = sheet.getDataRange().getValues();
+  const [headers, ...entries] = sheet.getRange(layout.header, 1,
+    Math.max(1, sheet.getLastRow() - layout.header + 1), layout.width).getValues();
   const columns = [
     ["商品名"], ["支払総額", "支払い総額"], ["分割回数"], ["初回引落日", "初回引き落とし日", "初回支払日"]
   ].map(aliases => headers.findIndex(value => aliases.includes(String(value).trim())));
@@ -223,7 +203,7 @@ function readMobileInstallments_(spreadsheet, month, timezone) {
   for (const row of entries) {
     const [name, total, count, firstDate] = columns.map(index => row[index]);
     if ([name, total, count, firstDate].every(value => value === "")) continue;
-    if (!name || !Number.isInteger(total) || total < 0 || !Number.isInteger(count) || count < 1 ||
+    if (!name || !Number.isInteger(total) || total < 0 || !Number.isInteger(count) || count < 2 ||
         !(firstDate instanceof Date) || !Number.isFinite(firstDate.getTime())) {
       throw new Error("分割払い管理の入力内容を確認してください。");
     }

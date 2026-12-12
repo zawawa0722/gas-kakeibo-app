@@ -2,18 +2,18 @@
  * ログ出力用（成功・失敗どちらもここを使う）
  * ボタンクリック時の INFO ログはスキップ
  */
-function outputLog(level, message, imButtonPressed, flagObj) {
+function outputLog(level, message, imButtonPressed) {
   try {
     // ボタンクリック時の INFO は記録しない
     if (imButtonPressed && level === "INFO") {
       return;
     }
-    
-    let ss = getSpreadsheet(); 
-    let logSheet = ss.getSheetByName("ログ");
+
+    let ss = getSpreadsheet();
+    let logSheet = ss.getSheetByName(SHEET_LOG);
     if (!logSheet) {
       logSheet = ss.insertSheet();
-      logSheet.setName("ログ");
+      logSheet.setName(SHEET_LOG);
       logSheet.appendRow(["日時", "エラーレベル", "メッセージ"]);
     }
 
@@ -24,10 +24,5 @@ function outputLog(level, message, imButtonPressed, flagObj) {
 
   } catch (e) {
     Logger.log("outputLog failed: " + e);
-  }
-
-  // エラーかワーニングを検知したらLINE通知の内容に載せる
-  if (level === "WARN" || level === "ERROR") {
-    flagObj.hasWarnOrError  = true;
   }
 }

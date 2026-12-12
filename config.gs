@@ -1,13 +1,8 @@
-// 文字列定義
-const TORIGGER = "トリガ実行"
-const MANUAL = "手動実行"
-
 // スクリプトプロパティ定義変数
 const SPREADSHEET_ID = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
 const ACCESS_TOKEN = PropertiesService.getScriptProperties().getProperty('LINE_ACCESS_TOKEN');
 const API_OPENAI = PropertiesService.getScriptProperties().getProperty("OPENAI_API_KEY");
 const EMAIL_PRIMARY = PropertiesService.getScriptProperties().getProperty("EMAIL_PRIMARY");
-const EMAIL_SECONDARY = PropertiesService.getScriptProperties().getProperty("EMAIL_SECONDARY");
 
 // メール関連定義
 const SUBJECT_REQUEST_CSV_STORAGE = "CSVファイル配置のお願い";
@@ -29,35 +24,17 @@ const COL_AMOUNT = 4;   // 金額
 const COL_CATEGORY = 5; // カテゴリ
 const COL_VALID = 6;    // 有効フラグ
 
-// 各シートのグラフ出力時の定数
-const CELL_POSITIONS = {
-  [SHEET_THOUBOKANRI]: {
-    yearCell: "A16",
-    monthCell: "B16",
-    labelRange: "A4:A9",
-    dateRange: "B3:M3",
-    totalResultRange: "A8:A10",
-    chartPosition: "A30"
+// 表示月と入力年度は独立。月別の金額はB〜M列。
+const DASHBOARD = {
+  selectedYear: "H1", selectedMonth: "J1", inputYear: "A109",
+  income: {
+    year: "F1", provisional: [30, 31], actual: [34, 35],
+    other: [36, 37, 38, 39, 40], total: 65
   },
-  [SHEET_SISYUTUKANRI]: {
-    yearCell: "A32",
-    monthCell: "B32",
-    labelRange: "A4:A27",
-    dateRange: "B3:M3",
-    chartPosition: "A34"
+  expense: {
+    month: 91, total: 22, fixed: [24, 25, 26, 27],
+    variableStart: 29, variableEnd: 46, online: 37, temporary: [47, 48]
   },
-  [SHEET_SYUNYUKANRI]: {
-    yearCell: "A14",
-    monthCell: "B14",
-    labelRange: "A4:A9",
-    dateRange: "B3:M3",
-    chartPosition: "A16"
-  },
-  [SHEET_ONLINE]: {
-    yearCell: "A14",
-    monthCell: "B14",
-    labelRange: "A4:A9",
-    dateRange: "B3:M3",
-    chartPosition: "A16"
-  }
+  online: { month: 16, amount: 21, store: 23, names: 31 },
+  installments: { sheet: "分割払い管理", header: 24, width: 13 }
 };

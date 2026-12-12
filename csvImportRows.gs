@@ -8,9 +8,9 @@ function getExpenseIncludeFlag_(spreadsheet) {
 
 function getSelectedMonth_(spreadsheet) {
   const ledger = spreadsheet.getSheetByName(SHEET_THOUBOKANRI);
-  const { yearCell, monthCell } = CELL_POSITIONS[SHEET_THOUBOKANRI];
-  const year = ledger.getRange(yearCell).getValue();
-  const month = ledger.getRange(monthCell).getValue();
+  if (!ledger) throw new Error("帳簿管理シートが見つかりません。");
+  const year = ledger.getRange(DASHBOARD.selectedYear).getValue();
+  const month = ledger.getRange(DASHBOARD.selectedMonth).getValue();
   return normalizeMonthKey_(year + "-" + month, spreadsheet.getSpreadsheetTimeZone());
 }
 
@@ -47,7 +47,7 @@ function csvImportCompletionKey_(spreadsheet, monthKey) {
 function assertCsvImportComplete_(spreadsheet, timezone, monthKey) {
   const properties = PropertiesService.getScriptProperties();
   const stored = properties.getProperty(csvImportCompletionKey_(spreadsheet, monthKey));
-  const retry = monthKey + " のCSVを帳簿管理の取込ボタンから取り込んでください。";
+  const retry = monthKey + " のCSVを家計簿メニューから取り込んでください。";
   if (!stored) throw new Error(monthKey + " のCSV取り込み完了記録がありません。" + retry);
   const { includeFlag, rowCount } = JSON.parse(stored) || {};
   if (includeFlag !== getExpenseIncludeFlag_(spreadsheet)) {
